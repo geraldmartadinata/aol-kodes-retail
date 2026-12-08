@@ -425,7 +425,7 @@ Baris di `invoice_line` tetap ada, sehingga jejak audit terjaga.
 ```sql
 SELECT
     i.country,
-    COUNT(i.invoice_no) AS total_completed_invoices,
+    COUNT(DISTINCT i.invoice_no) AS total_completed_invoices,
     ROUND(SUM(l.quantity * l.unit_price_at_sale), 2) AS total_sales_revenue,
     ROUND(AVG(l.quantity * l.unit_price_at_sale), 2) AS avg_line_value
 FROM invoice i
