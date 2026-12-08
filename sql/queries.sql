@@ -22,14 +22,13 @@ WHERE i.status = 'Completed'
 GROUP BY i.country
 ORDER BY total_sales_revenue DESC;
 
--- The Guest account pools purchases from multiple shoppers.
 WITH customer_spending AS (
-    SELECT c.customer_id, COALESCE(SUM(l.quantity * l.unit_price_at_sale), 0) AS customer_spend
-    FROM customer c
-    LEFT JOIN invoice i ON i.customer_id = c.customer_id AND i.status = 'Completed'
-    LEFT JOIN invoice_line l ON l.invoice_no = i.invoice_no
-    WHERE c.customer_type = 'Registered'
-    GROUP BY c.customer_id
+    SELECT i.customer_id, SUM(l.quantity * l.unit_price_at_sale) AS customer_spend
+    FROM invoice i
+    JOIN invoice_line l ON i.invoice_no = l.invoice_no
+    JOIN customer c ON c.customer_id = i.customer_id
+    WHERE i.status = 'Completed' AND c.customer_type = 'Registered'
+    GROUP BY i.customer_id
 )
 SELECT
     c.customer_id,
