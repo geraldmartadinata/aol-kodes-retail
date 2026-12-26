@@ -17,7 +17,7 @@ This project executes a complete end-to-end relational database overhaul across 
 * **Phase 1**: Conceptual analysis, 3NF normalization, and Entity-Relationship Diagram (ERD) design using Crow's Foot notation.
 * **Phase 2**: Physical Data Definition Language (DDL) implementation (`sql/schema.sql`), integrity constraints, and a full un-sampled data load (1,022,975 line items).
 * **Phase 3**: Five real-world Data Manipulation Language (DML) transactions and analytical queries (`sql/queries.sql`).
-* **Phase 4**: Database automation via status-aware inventory triggers and customer invoice history stored procedures (`sql/advanced.sql`).
+* **Phase 4**: Database automation via status-aware inventory triggers and customer invoice history functions (`sql/advanced.sql`).
 
 ---
 
@@ -154,32 +154,37 @@ Soft-cancels an order (`invoice_no = '536365'`) without deleting historical tran
 ```sql
 UPDATE invoice
 SET status = 'Cancelled'
-WHERE invoice_no = '536365'
-  AND status = 'Completed';
+WHERE invoice_no = '536365';
 ```
-*Impact*: Updates the invoice header while leaving its 7 detail rows (total 139.12 source-currency units) in place. The cancellation trigger in `advanced.sql` restores the stock quantities. This preserves transaction rows; it does not keep a separate history of prior status values.
+*Impact*: Updates the invoice header while leaving its 7 detail rows (total 139.12 source-currency units) in place. The cancellation trigger restores stock only when the previous status was `Completed`. This preserves transaction rows; it does not keep a separate history of prior status values.
 
 ### Query 3: Regional Sales Breakdown (`JOIN` & `GROUP BY`)
 Generates total completed revenue and invoice volume per country, ordered from highest revenue to lowest:
 ```sql
-SELECT 
+SELECT
     i.country,
-    COUNT(DISTINCT i.invoice_no)                        AS total_completed_invoices,
-    ROUND(SUM(l.quantity * l.unit_price_at_sale), 2)    AS total_sales_revenue,
-    ROUND(AVG(l.quantity * l.unit_price_at_sale), 2)    AS avg_line_value
+    COUNT(DISTINCT i.invoice_no) AS total_completed_invoices,
+    ROUND(SUM(l.quantity * l.unit_price_at_sale), 2) AS total_sales_revenue
 FROM invoice i
-JOIN invoice_line l 
-    ON i.invoice_no = l.invoice_no
+JOIN invoice_line l ON i.invoice_no = l.invoice_no
 WHERE i.status = 'Completed'
 GROUP BY i.country
 ORDER BY total_sales_revenue DESC;
 ```
 *Top Result*: United Kingdom generates 17,716,602.07 across 36,210 completed invoices, followed by EIRE (624,259.93) and Netherlands (550,803.81).
 
-### Query 4: VIP High-Spender Identification (Nested Subquery)
-Identifies registered VIP customers whose lifetime spend strictly exceeds the global average spend of all registered customers:
+### Query 4: VIP High-Spender Identification (CTE and Subquery)
+Identifies registered VIP customers whose lifetime spend strictly exceeds the global average spend of registered customers with completed purchases:
 ```sql
-SELECT 
+WITH customer_spending AS (
+    SELECT i.customer_id, SUM(l.quantity * l.unit_price_at_sale) AS customer_spend
+    FROM invoice i
+    JOIN invoice_line l ON i.invoice_no = l.invoice_no
+    JOIN customer c ON c.customer_id = i.customer_id
+    WHERE i.status = 'Completed' AND c.customer_type = 'Registered'
+    GROUP BY i.customer_id
+)
+SELECT
     c.customer_id,
     c.customer_name,
     c.email,
@@ -187,57 +192,29 @@ SELECT
     c.city,
     c.customer_type,
     c.country,
-    ROUND(SUM(l.quantity * l.unit_price_at_sale), 2) AS customer_total_spend
-FROM customer c
-JOIN invoice i 
-    ON c.customer_id = i.customer_id
-JOIN invoice_line l 
-    ON i.invoice_no = l.invoice_no
-WHERE i.status = 'Completed'
-  AND c.customer_type = 'Registered'
-GROUP BY c.customer_id, c.customer_name, c.email, c.phone_number, c.city, c.customer_type, c.country
-HAVING SUM(l.quantity * l.unit_price_at_sale) > (
-    SELECT AVG(customer_spend)
-    FROM (
-        SELECT SUM(sub_l.quantity * sub_l.unit_price_at_sale) AS customer_spend
-        FROM invoice sub_i
-        JOIN invoice_line sub_l 
-            ON sub_i.invoice_no = sub_l.invoice_no
-        JOIN customer sub_c 
-            ON sub_i.customer_id = sub_c.customer_id
-        WHERE sub_i.status = 'Completed'
-          AND sub_c.customer_type = 'Registered'
-        GROUP BY sub_i.customer_id
-    ) AS all_customers_summary
-)
+    ROUND(s.customer_spend, 2) AS customer_total_spend
+FROM customer_spending s
+JOIN customer c ON c.customer_id = s.customer_id
+WHERE s.customer_spend > (SELECT AVG(customer_spend) FROM customer_spending)
 ORDER BY customer_total_spend DESC;
 ```
 *Benchmark*: Returns 1,163 qualifying VIP registered customers with average spend 2,918.47, led by customer `'18102'` (580,987.04) and `'14646'` (527,781.92).
 
-### Query 5: Product Performance & Cross-Selling (Subquery / Complex Filtering)
-Identifies products never purchased by customers from Germany, but purchased by customers from at least two other countries:
+### Query 5: Product Performance & Cross-Selling (Aggregate Filter)
+Identifies products with completed sales in at least two countries and none in Germany:
 ```sql
-SELECT 
+SELECT
     p.stock_code,
     p.description,
     p.current_unit_price,
-    COUNT(DISTINCT i.country)   AS purchasing_countries_count
+    COUNT(DISTINCT i.country) AS purchasing_countries_count
 FROM product p
-JOIN invoice_line l 
-    ON p.stock_code = l.stock_code
-JOIN invoice i 
-    ON l.invoice_no = i.invoice_no
+JOIN invoice_line l ON p.stock_code = l.stock_code
+JOIN invoice i ON l.invoice_no = i.invoice_no
 WHERE i.status = 'Completed'
-  AND p.stock_code NOT IN (
-      SELECT DISTINCT sub_l.stock_code
-      FROM invoice_line sub_l
-      JOIN invoice sub_i 
-          ON sub_l.invoice_no = sub_i.invoice_no
-      WHERE sub_i.country = 'Germany'
-        AND sub_i.status = 'Completed'
-  )
-GROUP BY p.stock_code, p.description, p.current_unit_price
+GROUP BY p.stock_code
 HAVING COUNT(DISTINCT i.country) >= 2
+   AND COUNT(*) FILTER (WHERE i.country = 'Germany') = 0
 ORDER BY purchasing_countries_count DESC, p.stock_code ASC;
 ```
 *Result*: Returns 1,505 cross-market products; `'21888'` BINGO SET and `'21912'` VINTAGE SNAKES & LADDERS each appear in 19 countries outside Germany.
@@ -249,42 +226,33 @@ ORDER BY purchasing_countries_count DESC, p.stock_code ASC;
 All automation features are implemented in [`sql/advanced.sql`](sql/advanced.sql).
 
 ### 5.1 Real-Time Status-Aware Inventory Trigger
-The implementation is in [`sql/advanced.sql`](sql/advanced.sql). Its statement-level trigger updates the stock for inserted detail rows in a batch: `Completed` and `Loss` reduce stock; `Cancelled` increases it. A second trigger restores stock when a `Completed` invoice is changed to `Cancelled`. Opening stock is assumed to be 1,000 per SKU, so the processed stock levels are illustrative rather than verified warehouse balances.
+The implementation is in [`sql/advanced.sql`](sql/advanced.sql). Only inserted lines on `Completed` invoices reduce stock. Lines on `Cancelled` and `Loss` invoices leave stock unchanged. A second trigger restores stock when a `Completed` invoice is changed to `Cancelled`. Opening stock is assumed to be 1,000 per SKU, so the processed stock levels are illustrative rather than verified warehouse balances.
 
-### 5.2 Customer Invoice History Stored Procedure
+### 5.2 Customer Invoice History Function
 A parameterized routine returning a customer's complete chronological transaction ledger:
 ```sql
 CREATE OR REPLACE FUNCTION GetCustomerInvoiceHistory(p_customer_id VARCHAR(10))
 RETURNS TABLE (
-    invoice_no          VARCHAR(20),
-    invoice_date        TIMESTAMP,
-    status              VARCHAR(20),
-    country             VARCHAR(60),
-    total_line_items    BIGINT,
+    invoice_no VARCHAR(20),
+    invoice_date TIMESTAMP,
+    status VARCHAR(20),
+    country VARCHAR(60),
+    total_line_items BIGINT,
     total_invoice_value NUMERIC(12, 2)
-) AS $$
-BEGIN
-    RETURN QUERY
-    SELECT 
+) LANGUAGE sql STABLE AS $$
+    SELECT
         i.invoice_no,
         i.invoice_date,
         i.status,
         i.country,
-        COUNT(l.invoice_no)                                            AS total_line_items,
-        ROUND(COALESCE(SUM(l.quantity * l.unit_price_at_sale), 0), 2)  AS total_invoice_value
+        COUNT(l.invoice_no) AS total_line_items,
+        ROUND(COALESCE(SUM(l.quantity * l.unit_price_at_sale), 0), 2) AS total_invoice_value
     FROM invoice i
-    LEFT JOIN invoice_line l 
-        ON i.invoice_no = l.invoice_no
+    LEFT JOIN invoice_line l ON i.invoice_no = l.invoice_no
     WHERE i.customer_id = p_customer_id
-    GROUP BY 
-        i.invoice_no, 
-        i.invoice_date, 
-        i.status, 
-        i.country
-    ORDER BY 
-        i.invoice_date DESC;
-END;
-$$ LANGUAGE plpgsql;
+    GROUP BY i.invoice_no
+    ORDER BY i.invoice_date DESC;
+$$;
 ```
 *Invocation*: `SELECT * FROM GetCustomerInvoiceHistory('12346');` returns chronological invoices with item counts and total monetary value.
 
@@ -292,23 +260,28 @@ $$ LANGUAGE plpgsql;
 Implements a 3NF-compliant reporting view computing Recency, Frequency, and Monetary metrics on the fly without storing transitive aggregates in the base customer table:
 ```sql
 CREATE OR REPLACE VIEW view_customer_rfm AS
-SELECT 
+SELECT
     c.customer_id,
     c.customer_name,
     c.email,
     c.city,
     c.customer_type,
     c.country,
-    MIN(i.invoice_date)                                 AS first_purchase_date,
-    MAX(i.invoice_date)                                 AS last_purchase_date,
-    COUNT(DISTINCT i.invoice_no)                        AS total_completed_invoices,
+    MIN(i.invoice_date) AS first_purchase_date,
+    MAX(i.invoice_date) AS last_purchase_date,
+    COUNT(DISTINCT i.invoice_no) AS total_completed_invoices,
     COALESCE(SUM(l.quantity * l.unit_price_at_sale), 0) AS total_lifetime_spend
 FROM customer c
-LEFT JOIN invoice i 
-    ON c.customer_id = i.customer_id AND i.status = 'Completed'
-LEFT JOIN invoice_line l 
-    ON i.invoice_no = l.invoice_no
-GROUP BY c.customer_id, c.customer_name, c.email, c.city, c.customer_type, c.country;
+LEFT JOIN invoice i ON c.customer_id = i.customer_id
+   AND i.status = 'Completed'
+LEFT JOIN invoice_line l ON i.invoice_no = l.invoice_no
+GROUP BY
+    c.customer_id,
+    c.customer_name,
+    c.email,
+    c.city,
+    c.customer_type,
+    c.country;
 ```
 
 ---
@@ -355,7 +328,7 @@ aol-kodes-retail/
 | **Phase 1: ERD** | [`docs/erd.png`](docs/erd.png), [`docs/erd.svg`](docs/erd.svg), [`docs/ERD.md`](docs/ERD.md) | Crow's Foot ERD with the lecturer-directed no-PK associative table |
 | **Phase 2: DDL Script** | [`sql/schema.sql`](sql/schema.sql) | Complete `CREATE TABLE`, PK/FK, `ON DELETE`/`UPDATE`, `CHECK` constraints |
 | **Phase 3: DML Script** | [`sql/queries.sql`](sql/queries.sql) | Production DML queries answering Scenarios 1 through 5 |
-| **Phase 4: Automation Script** | [`sql/advanced.sql`](sql/advanced.sql) | Inventory management trigger & `GetCustomerInvoiceHistory` procedure |
+| **Phase 4: Automation Script** | [`sql/advanced.sql`](sql/advanced.sql) | Inventory management trigger & `GetCustomerInvoiceHistory` function |
 | **Database Backup** | [`scripts/export_backup.py`](scripts/export_backup.py) | Generates SQL and binary backups after the local SQLite database has been built; outputs are not currently present |
 | **Full Production Data** | [`data/processed/`](data/processed/) | Full un-sampled normalized CSVs (1,022,975 invoice lines) |
 | **ETL Audit Trail** | [`docs/KoDes_Phase1_Master_Documentation.md`](docs/KoDes_Phase1_Master_Documentation.md) | Master documentation, current ERD decisions, processed-data results, and design trade-offs |
