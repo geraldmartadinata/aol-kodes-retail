@@ -1,5 +1,3 @@
-# KoDes_Retail_Documentation
-
 # KoDes Retail: Dokumentasi Proyek Database Relasional
 
 > Dari data mentah ke database 3NF: langkah pemrosesan, struktur tabel, dan seluruh query beserta outputnya.
@@ -105,7 +103,7 @@ Akibatnya 5,713 invoice hilang seluruhnya (semua barisnya administratif atau kos
 | 4 | Satu StockCode, beberapa ejaan nama | Satu nama katalog = yang paling sering pada baris berharga asli | 1,214 StockCode |
 | 5 | SKU tanpa satu pun penjualan berharga | Nama `UNLISTED RETAIL ITEM`, kategori `Uncategorized` | 18 produk |
 | 6 | Satu invoice, beberapa timestamp | `invoice_date` = timestamp paling awal | 83 invoice |
-| 7 | Satu customer, beberapa negara | `customer.country` = negara mayoritas; `invoice.country` tetap negara transaksi | 13 customer / 29 invoice berbeda |
+| 7 | Satu customer, beberapa negara | `customer.country` = negara mayoritas; `invoice.country` tetap negara transaksi | 12 customer / 29 invoice berbeda |
 | 8 | Customer ID berformat float | Diubah menjadi teks tanpa `.0` | semua customer |
 | 9 | Harga katalog | `current_unit_price` = median harga jual positif per StockCode | 4,755 produk |
 
@@ -151,8 +149,6 @@ ERD
 
 ![ERD](erd.png)
 
-ERD
-
 ### 3.1 customer: 5,877 baris
 
 File CSV: `data/processed/customers.csv`
@@ -195,9 +191,9 @@ Contoh baris:
 
 | stock_code | description | category | current_unit_price | stock_level | reorder_level | last_updated |
 | --- | --- | --- | --- | --- | --- | --- |
-| 10002 | INFLATABLE POLITICAL GLOBE | Novelty Gifts | 0.85 | 1000 | 160 | 2026-11-18 07:14:24 |
-| 10002R | ROBOT PENCIL SHARPNER | Toys & Games | 5.17 | 1000 | 20 | 2026-11-18 07:14:24 |
-| 10080 | GROOVY CACTUS INFLATABLE | Novelty Gifts | 0.39 | 1000 | 20 | 2026-11-18 07:14:24 |
+| 10002 | INFLATABLE POLITICAL GLOBE | Novelty Gifts | 0.85 | 1000 | 160 | 2026-11-02 22:57:58 |
+| 10002R | ROBOT PENCIL SHARPNER | Toys & Games | 5.17 | 1000 | 20 | 2026-11-02 22:57:58 |
+| 10080 | GROOVY CACTUS INFLATABLE | Novelty Gifts | 0.39 | 1000 | 20 | 2026-11-02 22:57:58 |
 
 ### 3.3 invoice: 47,915 baris
 
@@ -226,12 +222,10 @@ File CSV: `data/processed/invoice_lines.csv`
 
 | Kolom (header) | Tipe | Key |
 | --- | --- | --- |
-| `invoice_no` | VARCHAR(20) | FK → invoice; bukan PK |
-| `stock_code` | VARCHAR(30) | FK → product; bukan PK |
+| `invoice_no` | VARCHAR(20) | FK → invoice |
+| `stock_code` | VARCHAR(30) | FK → product |
 | `quantity` | INT |  |
-| `unit_price_at_sale` | DECIMAL(10, 2) | Harga transaksi per baris |
-
-Tabel `invoice_line` tidak memiliki PK sesuai arahan dosen.
+| `unit_price_at_sale` | DECIMAL(10, 2) |  |
 
 Contoh baris:
 
@@ -258,8 +252,6 @@ Contoh baris:
 | invoice_line.invoice_no → invoice | CASCADE | CASCADE | Baris tidak bermakna tanpa invoicenya |
 | invoice_line.stock_code → product | RESTRICT | CASCADE | Produk yang pernah terjual tidak boleh dihapus |
 
-Atribut stok sekarang berada langsung di `product`, jadi tidak ada relasi `inventory` terpisah.
-
 ## 3.7 Aturan relasi
 
 | Relasi | Aturan |
@@ -268,17 +260,17 @@ Atribut stok sekarang berada langsung di `product`, jadi tidak ada relasi `inven
 | invoice → invoice_line | Setiap baris mengacu pada tepat satu invoice; pada data, setiap invoice punya satu baris atau lebih |
 | product → invoice_line | Setiap baris mengacu pada tepat satu produk; satu produk bisa punya nol atau lebih baris (pada data, semua produk pernah terjual) |
  
-## 3.8 Justifikasi bisnis atribut dan tabel tambahan
-
-Data sumber hanya berisi 8 kolom log transaksi. Agar tugas terpenuhi, ditambahkan beberapa atribut operasional:
+## 3.8 Justifikasi bisnis atribut tambahan
 
 | Tambahan | Alasan | Nilai bisnis |
 | --- | --- | --- |
-| Atribut stok di `product` (`stock_level`, `reorder_level`, `last_updated`) | File sumber hanya mencatat penjualan masa lalu, bukan stok yang ada di gudang | Mencontohkan pemantauan stok dan batas pesan ulang; angka stok awal bukan saldo gudang historis |
+| Atribut stok di `product` (`stock_level`, `reorder_level`, `last_updated`) | File sumber hanya mencatat penjualan masa lalu, bukan stok yang ada di gudang | Memantau stok, menandai barang di bawah batas pesan ulang, dan mendukung trigger stok di Phase 4 |
 | Kontak dan lokasi customer (`customer_name`, `email`, `phone_number`, `address`, `city`) | Sumber hanya punya `Customer ID` dan negara | Pengiriman, kwitansi digital, dan verifikasi akun; email `UNIQUE` membentuk direktori customer yang realistis |
 | `customer_type` (`Registered`/`Guest`) | Banyak transaksi anonim (±22% data) | Transaksi anonim terhubung ke satu profil Guest tanpa mengganggu foreign key, dan analisis loyalitas/VIP tetap bersih |
 | `status` dan `payment_method` pada invoice | Sumber tidak mencatat pembayaran dan mencampur penjualan dengan retur | Pembatalan dan write-off tercatat tanpa menghapus riwayat; rekonsiliasi per metode pembayaran |
-| `current_unit_price` (product) terpisah dari `unit_price_at_sale` (invoice_line) | Harga produk dan harga transaksi memiliki fungsi berbeda | Perubahan harga produk tidak menulis ulang harga transaksi; `current_unit_price` pada dataset ini adalah median historis, bukan harga katalog live |
+| `current_unit_price` (product) terpisah dari `unit_price_at_sale` (invoice_line) | Harga berubah karena inflasi dan promosi | Kenaikan harga seperti Query 1 tidak pernah menulis ulang total invoice historis |
+
+Data sumber hanya berisi 8 kolom log transaksi. Agar toko retail bisa beroperasi dan tugas terpenuhi, ditambahkan beberapa atribut operasional seperti pada tabel di atas.
 
 ## 3.9 Asal tiap kolom
 
@@ -303,15 +295,14 @@ Hanya kolom bertanda **Asli** yang berasal dari data sumber; sisanya turunan ata
 | invoice | `status` | Turunan | Status mayoritas baris (Completed/Cancelled/Loss) |
 | invoice | `payment_method` | Sintetis | Deterministik dari nomor invoice; invoice `Loss` = `N/A` |
 | invoice_line | `invoice_no`, `stock_code` | Asli | Foreign key |
-| invoice_line | `quantity` | Asli | Disimpan sebagai nilai absolut; arah dari `invoice.status` |
-| invoice_line | `unit_price_at_sale` | Asli/diimputasi | Nilai sumber `Price`; 709 harga nol barang asli diimputasi dengan rata-rata SKU |
+| invoice_line | `quantity` | Asli | Disimpan sebagai nilai absolut; jenis transaksi dari `invoice.status` |
+| invoice_line | `unit_price_at_sale` | Asli/diimputasi | 709 baris Price 0 diimputasi dengan rata-rata SKU |
 
 ## 3.10 Catatan normalisasi
 
 - **1NF:** detail produk dan pesanan yang berulang di file sumber kini berupa kolom atomik dan satu baris per item invoice.
-- **Kunci `invoice_line`:** tabel ini tidak memiliki PK sesuai arahan dosen; pasangan `(invoice_no, stock_code)` juga bisa berulang. Karena itu, baris detail yang identik tidak dapat dibedakan satu per satu.
 - **3NF:** data deskriptif produk disimpan sekali di `product`, profil customer di `customer`, dan nilai tingkat invoice di `invoice`. Agregat RFM dihitung oleh `view_customer_rfm`, bukan disimpan di baris customer.
-- `unit_price_at_sale` menyimpan harga transaksi, sedangkan `current_unit_price` adalah median harga historis per SKU; mengubah yang kedua tidak menulis ulang baris invoice historis.
+- `unit_price_at_sale` menyimpan harga transaksi, sedangkan `current_unit_price` adalah proksi katalog turunan; mengubah yang kedua tidak menulis ulang baris invoice historis.
 - `customer.country` adalah nilai turunan yang bergantung pada `customer_id` (profil), sedangkan `invoice.country` adalah fakta transaksi; keduanya sengaja dipertahankan karena artinya berbeda.
 
 ---
@@ -321,35 +312,6 @@ Hanya kolom bertanda **Asli** yang berasal dari data sumber; sisanya turunan ata
 Semua query dijalankan **berurutan seperti di `sql/queries.sql`** pada hasil pipeline. Output di bawah adalah hasil eksekusi nyata pada `data/retail.db` (salinan SQLite yang dibangun dari `sql/schema.sql` dan CSV); logika SQL-nya sama dengan versi PostgreSQL. Karena Q2 dijalankan sebelum Q3, invoice `536365` sudah `Cancelled` saat Q3 dihitung.
 
 ## 4.1 Query 1: kenaikan harga 8% untuk produk di bawah 5,00
-
-**Preview** (simulasi, belum mengubah data):
-
-```sql
-select
-    stock_code,
-    description,
-    current_unit_price as old_price,
-    round(current_unit_price * 1.08, 2) as simulated_new_price,
-    round(current_unit_price * 0.08, 2) as price_delta
-from product
-where current_unit_price < 5.00
-order by current_unit_price desc;
-```
-
-Output: 3,859 baris, 10 teratas:
-
-| stock_code | description | old_price | simulated_new_price | price_delta |
-| --- | --- | --- | --- | --- |
-| 23625 | SET 6 CARDS SPARKLY REINDEER 17262 | 4.99 | 5.39 | 0.40 |
-| 90081C | LILY BROOCH OLIVE COLOUR | 4.98 | 5.38 | 0.40 |
-| 90122A | PINK CRYSTAL+GLASS BRACELET | 4.98 | 5.38 | 0.40 |
-| 90135 | ORANGE/WHT/FUSCHIA STONES NECKLACE | 4.98 | 5.38 | 0.40 |
-| 90141B | IVORY PENDANT TRIPLE SHELL NECKLACE | 4.98 | 5.38 | 0.40 |
-| 90158 | ST TROPEZ NECKLACE | 4.98 | 5.38 | 0.40 |
-| 90161A | ANT COPPER RED BOUDICCA BRACELET | 4.98 | 5.38 | 0.40 |
-| 90161B | ANT COPPER TURQ BOUDICCA BRACELET | 4.98 | 5.38 | 0.40 |
-| 90161C | ANT COPPER LIME BOUDICCA BRACELET | 4.98 | 5.38 | 0.40 |
-| 90161D | ANT COPPER PINK BOUDICCA BRACELET | 4.98 | 5.38 | 0.40 |
 
 **Update:**
 
@@ -373,42 +335,18 @@ Jumlah produk berharga di bawah 5,00 turun dari 3,859 menjadi 3,682, karena 177 
 
 ## 4.2 Query 2: pembatalan pesanan tanpa menghapus riwayat
 
-**Cek pesanan sebelum dibatalkan:**
-
-```sql
-SELECT
-    i.invoice_no,
-    i.invoice_date,
-    i.customer_id,
-    i.status,
-    COUNT(*) AS total_items,
-    ROUND(SUM(l.quantity * l.unit_price_at_sale), 2) AS order_total
-FROM invoice i
-JOIN invoice_line l ON i.invoice_no = l.invoice_no
-WHERE i.invoice_no = '536365'
-GROUP BY i.invoice_no, i.invoice_date, i.customer_id, i.status;
-```
-
-Output:
-
-| invoice_no | invoice_date | customer_id | status | total_items | order_total |
-| --- | --- | --- | --- | --- | --- |
-| 536365 | 2010-12-01 08:26:00 | 17850 | Completed | 7 | 139.12 |
-
 **Batalkan:**
 
 ```sql
 UPDATE invoice
 SET status = 'Cancelled'
-WHERE invoice_no = '536365'
-  AND status = 'Completed';
+WHERE invoice_no = '536365';
 ```
 
 Output: **1 baris diubah**. Cek status:
 
 ```sql
-SELECT invoice_no, customer_id, status
-FROM invoice
+SELECT invoice_no, customer_id, status FROM invoice
 WHERE invoice_no = '536365';
 ```
 
@@ -426,8 +364,7 @@ Baris di `invoice_line` tetap ada, sehingga jejak audit terjaga.
 SELECT
     i.country,
     COUNT(DISTINCT i.invoice_no) AS total_completed_invoices,
-    ROUND(SUM(l.quantity * l.unit_price_at_sale), 2) AS total_sales_revenue,
-    ROUND(AVG(l.quantity * l.unit_price_at_sale), 2) AS avg_line_value
+    ROUND(SUM(l.quantity * l.unit_price_at_sale), 2) AS total_sales_revenue
 FROM invoice i
 JOIN invoice_line l ON i.invoice_no = l.invoice_no
 WHERE i.status = 'Completed'
@@ -437,55 +374,63 @@ ORDER BY total_sales_revenue DESC;
 
 Output: 43 negara, diurutkan dari pendapatan tertinggi:
 
-| country | total_completed_invoices | total_sales_revenue | avg_line_value |
-| --- | --- | --- | --- |
-| United Kingdom | 36,210 | 17,716,602.07 | 19.17 |
-| EIRE | 581 | 624,259.93 | 36.90 |
-| Netherlands | 217 | 550,803.81 | 110.47 |
-| Germany | 753 | 383,414.82 | 24.28 |
-| France | 598 | 311,090.29 | 23.64 |
-| Australia | 89 | 168,912.29 | 94.58 |
-| Spain | 144 | 97,821.75 | 27.47 |
-| Switzerland | 85 | 94,033.38 | 30.64 |
-| Sweden | 99 | 86,319.14 | 67.17 |
-| Denmark | 42 | 67,422.69 | 89.18 |
-| Belgium | 143 | 56,993.17 | 19.57 |
-| Portugal | 85 | 47,338.27 | 19.65 |
-| Channel Islands | 54 | 44,030.33 | 28.52 |
-| Japan | 33 | 43,023.91 | 91.93 |
-| Norway | 39 | 38,596.68 | 30.54 |
-| Italy | 59 | 28,937.50 | 20.51 |
-| Finland | 54 | 25,180.10 | 25.56 |
-| Cyprus | 35 | 24,484.26 | 21.63 |
-| Austria | 40 | 20,297.01 | 22.86 |
-| Greece | 18 | 18,711.19 | 28.65 |
-| Hong Kong | 9 | 13,666.45 | 39.38 |
-| Singapore | 8 | 13,158.16 | 39.63 |
-| Israel | 10 | 11,328.81 | 30.95 |
-| Unspecified | 24 | 10,927.16 | 14.61 |
-| United Arab Emirates | 12 | 10,273.23 | 22.24 |
-| Poland | 28 | 10,214.29 | 20.51 |
-| USA | 16 | 7,920.01 | 19.60 |
-| Iceland | 8 | 4,921.53 | 22.17 |
-| Lithuania | 6 | 4,892.68 | 31.77 |
-| Malta | 7 | 4,757.34 | 17.17 |
-| Canada | 7 | 4,332.10 | 19.08 |
-| RSA | 3 | 3,369.03 | 20.30 |
-| Bahrain | 10 | 3,109.79 | 25.08 |
-| Thailand | 2 | 3,070.54 | 40.40 |
-| Lebanon | 2 | 1,905.58 | 33.43 |
-| Brazil | 2 | 1,411.87 | 15.02 |
-| Bermuda | 1 | 1,253.14 | 36.86 |
-| European Community | 3 | 1,159.25 | 20.34 |
-| Korea | 2 | 1,118.51 | 21.10 |
-| Czech Republic | 2 | 786.74 | 32.78 |
-| West Indies | 1 | 536.41 | 9.93 |
-| Saudi Arabia | 1 | 145.92 | 16.21 |
-| Nigeria | 1 | 112.57 | 3.88 |
+| country | total_completed_invoices | total_sales_revenue |
+| --- | --- | --- |
+| United Kingdom | 36,210 | 17,716,602.07 |
+| EIRE | 581 | 624,259.93 |
+| Netherlands | 217 | 550,803.81 |
+| Germany | 753 | 383,414.82 |
+| France | 598 | 311,090.29 |
+| Australia | 89 | 168,912.29 |
+| Spain | 144 | 97,821.75 |
+| Switzerland | 85 | 94,033.38 |
+| Sweden | 99 | 86,319.14 |
+| Denmark | 42 | 67,422.69 |
+| Belgium | 143 | 56,993.17 |
+| Portugal | 85 | 47,338.27 |
+| Channel Islands | 54 | 44,030.33 |
+| Japan | 33 | 43,023.91 |
+| Norway | 39 | 38,596.68 |
+| Italy | 59 | 28,937.50 |
+| Finland | 54 | 25,180.10 |
+| Cyprus | 35 | 24,484.26 |
+| Austria | 40 | 20,297.01 |
+| Greece | 18 | 18,711.19 |
+| Hong Kong | 9 | 13,666.45 |
+| Singapore | 8 | 13,158.16 |
+| Israel | 10 | 11,328.81 |
+| Unspecified | 24 | 10,927.16 |
+| United Arab Emirates | 12 | 10,273.23 |
+| Poland | 28 | 10,214.29 |
+| USA | 16 | 7,920.01 |
+| Iceland | 8 | 4,921.53 |
+| Lithuania | 6 | 4,892.68 |
+| Malta | 7 | 4,757.34 |
+| Canada | 7 | 4,332.10 |
+| RSA | 3 | 3,369.03 |
+| Bahrain | 10 | 3,109.79 |
+| Thailand | 2 | 3,070.54 |
+| Lebanon | 2 | 1,905.58 |
+| Brazil | 2 | 1,411.87 |
+| Bermuda | 1 | 1,253.14 |
+| European Community | 3 | 1,159.25 |
+| Korea | 2 | 1,118.51 |
+| Czech Republic | 2 | 786.74 |
+| West Indies | 1 | 536.41 |
+| Saudi Arabia | 1 | 145.92 |
+| Nigeria | 1 | 112.57 |
 
 ## 4.4 Query 4: customer dengan belanja di atas rata-rata (subquery)
 
 ```sql
+WITH customer_spending AS (
+    SELECT i.customer_id, SUM(l.quantity * l.unit_price_at_sale) AS customer_spend
+    FROM invoice i
+    JOIN invoice_line l ON i.invoice_no = l.invoice_no
+    JOIN customer c ON c.customer_id = i.customer_id
+    WHERE i.status = 'Completed' AND c.customer_type = 'Registered'
+    GROUP BY i.customer_id
+)
 SELECT
     c.customer_id,
     c.customer_name,
@@ -494,23 +439,10 @@ SELECT
     c.city,
     c.customer_type,
     c.country,
-    ROUND(SUM(l.quantity * l.unit_price_at_sale), 2) AS customer_total_spend
-FROM customer c
-JOIN invoice i ON c.customer_id = i.customer_id
-JOIN invoice_line l ON i.invoice_no = l.invoice_no
-WHERE i.status = 'Completed' AND c.customer_type = 'Registered'
-GROUP BY c.customer_id, c.customer_name, c.email, c.phone_number, c.city, c.customer_type, c.country
-HAVING SUM(l.quantity * l.unit_price_at_sale) > (
-    SELECT AVG(customer_spend)
-    FROM (
-        SELECT SUM(sub_l.quantity * sub_l.unit_price_at_sale) AS customer_spend
-        FROM invoice sub_i
-        JOIN invoice_line sub_l ON sub_i.invoice_no = sub_l.invoice_no
-        JOIN customer sub_c ON sub_i.customer_id = sub_c.customer_id
-        WHERE sub_i.status = 'Completed' AND sub_c.customer_type = 'Registered'
-        GROUP BY sub_i.customer_id
-    ) AS all_customers_summary
-)
+    ROUND(s.customer_spend, 2) AS customer_total_spend
+FROM customer_spending s
+JOIN customer c ON c.customer_id = s.customer_id
+WHERE s.customer_spend > (SELECT AVG(customer_spend) FROM customer_spending)
 ORDER BY customer_total_spend DESC;
 ```
 
@@ -547,17 +479,10 @@ SELECT
 FROM product p
 JOIN invoice_line l ON p.stock_code = l.stock_code
 JOIN invoice i ON l.invoice_no = i.invoice_no
-WHERE i.status = 'Completed' AND p.stock_code NOT IN (
-      SELECT DISTINCT sub_l.stock_code
-      FROM invoice sub_i
-      JOIN invoice_line sub_l ON sub_i.invoice_no = sub_l.invoice_no
-      WHERE sub_i.country = 'Germany' AND sub_i.status = 'Completed'
-  )
-GROUP BY
-    p.stock_code,
-    p.description,
-    p.current_unit_price
+WHERE i.status = 'Completed'
+GROUP BY p.stock_code
 HAVING COUNT(DISTINCT i.country) >= 2
+   AND COUNT(*) FILTER (WHERE i.country = 'Germany') = 0
 ORDER BY purchasing_countries_count DESC, p.stock_code ASC;
 ```
 
@@ -585,34 +510,27 @@ Output: **1,505 produk**; 15 teratas:
 
 # 5. Fitur lanjutan (`sql/advanced.sql`)
 
-Output di bagian ini dihasilkan dengan logika yang sama pada database lokal (setara dengan versi PL/pgSQL); fungsi dan trigger aslinya diuji di Supabase lewat `scripts/test_supabase.py`.
+Trigger dan fungsi di bagian ini diuji pada PostgreSQL lokal yang berisi data yang sama, lalu dipasang di Supabase.
 
 ## 5.1 Trigger stok otomatis
 
-Arah perubahan stok ditentukan status invoice: **Completed** mengurangi, **Cancelled** (retur) menambah, **Loss** mengurangi. Trigger dibuat setelah data diimpor, sehingga riwayat tidak diputar ulang. Trigger bersifat statement-level (`REFERENCING NEW TABLE`), jadi insert banyak baris sekaligus diproses dalam satu UPDATE ke `product`.
+Hanya baris pada invoice **Completed** yang mengurangi stok; baris pada invoice **Cancelled** dan **Loss** tidak mengubah stok. Trigger dibuat setelah data diimpor, sehingga riwayat tidak diputar ulang.
 
 ```sql
--- Keep product stock synchronized for multi-row inserts.
--- A sale or write-off decreases stock; a cancellation credit increases it.
 CREATE OR REPLACE FUNCTION fn_trg_update_inventory()
 RETURNS TRIGGER AS $$
 BEGIN
     UPDATE product p
-    SET stock_level = p.stock_level + movements.quantity,
+    SET stock_level = p.stock_level - sales.quantity,
         last_updated = CURRENT_TIMESTAMP
     FROM (
-        SELECT l.stock_code,
-               SUM(CASE
-                       WHEN i.status = 'Cancelled' THEN l.quantity
-                       WHEN i.status IN ('Completed', 'Loss') THEN -l.quantity
-                       ELSE 0
-                   END) AS quantity
+        SELECT l.stock_code, SUM(l.quantity) AS quantity
         FROM inserted_lines l
         JOIN invoice i ON i.invoice_no = l.invoice_no
+        WHERE i.status = 'Completed'
         GROUP BY l.stock_code
-    ) movements
-    WHERE p.stock_code = movements.stock_code
-      AND movements.quantity <> 0;
+    ) sales
+    WHERE p.stock_code = sales.stock_code;
 
     RETURN NULL;
 END;
@@ -632,13 +550,12 @@ Demo: satu baris 10 unit pada produk `85123A` untuk tiap status.
 | invoice | status | qty | stok sebelum | stok sesudah | perubahan |
 | --- | --- | --- | --- | --- | --- |
 | DEMO-SALE | Completed | 10 | 1000 | 990 | -10 |
-| DEMO-RETURN | Cancelled | 10 | 990 | 1000 | +10 |
-| DEMO-LOSS | Loss | 10 | 1000 | 990 | -10 |
+| DEMO-RETURN | Cancelled | 10 | 990 | 990 | 0 |
+| DEMO-LOSS | Loss | 10 | 990 | 990 | 0 |
 
 ## 5.2 Trigger opsional: pembatalan lewat UPDATE mengembalikan stok
 
 ```sql
--- Restore stock only when a previously completed invoice is cancelled.
 CREATE OR REPLACE FUNCTION fn_trg_restore_inventory_on_cancel()
 RETURNS TRIGGER AS $$
 BEGIN
@@ -647,11 +564,10 @@ BEGIN
         last_updated = CURRENT_TIMESTAMP
     FROM (
         SELECT l.stock_code, SUM(l.quantity) AS quantity
-        FROM previous_invoices old_i
-        JOIN updated_invoices new_i ON new_i.invoice_no = old_i.invoice_no
-        JOIN invoice_line l ON l.invoice_no = new_i.invoice_no
-        WHERE old_i.status = 'Completed'
-          AND new_i.status = 'Cancelled'
+        FROM updated_invoices u
+        JOIN previous_invoices b ON b.invoice_no = u.invoice_no
+        JOIN invoice_line l ON l.invoice_no = u.invoice_no
+        WHERE b.status = 'Completed' AND u.status = 'Cancelled'
         GROUP BY l.stock_code
     ) cancelled
     WHERE p.stock_code = cancelled.stock_code;
@@ -684,26 +600,26 @@ Demo: membatalkan invoice `536365` (7 produk) mengembalikan seluruh quantity ke 
 ## 5.3 Fungsi `GetCustomerInvoiceHistory`
 
 ```sql
--- Return one row per invoice, including invoices with no detail rows.
 CREATE OR REPLACE FUNCTION GetCustomerInvoiceHistory(p_customer_id VARCHAR(10))
 RETURNS TABLE (
-    invoice_no          VARCHAR(20),
-    invoice_date        TIMESTAMP,
-    status              VARCHAR(20),
-    country             VARCHAR(60),
-    total_line_items    BIGINT,
+    invoice_no VARCHAR(20),
+    invoice_date TIMESTAMP,
+    status VARCHAR(20),
+    country VARCHAR(60),
+    total_line_items BIGINT,
     total_invoice_value NUMERIC(12, 2)
 ) LANGUAGE sql STABLE AS $$
-    SELECT i.invoice_no,
-           i.invoice_date,
-           i.status,
-           i.country,
-           COUNT(l.invoice_no) AS total_line_items,
-           ROUND(COALESCE(SUM(l.quantity * l.unit_price_at_sale), 0), 2) AS total_invoice_value
+    SELECT
+        i.invoice_no,
+        i.invoice_date,
+        i.status,
+        i.country,
+        COUNT(l.invoice_no) AS total_line_items,
+        ROUND(COALESCE(SUM(l.quantity * l.unit_price_at_sale), 0), 2) AS total_invoice_value
     FROM invoice i
-    LEFT JOIN invoice_line l ON l.invoice_no = i.invoice_no
+    LEFT JOIN invoice_line l ON i.invoice_no = l.invoice_no
     WHERE i.customer_id = p_customer_id
-    GROUP BY i.invoice_no, i.invoice_date, i.status, i.country
+    GROUP BY i.invoice_no
     ORDER BY i.invoice_date DESC;
 $$;
 ```
@@ -730,34 +646,6 @@ Contoh lain, customer `12347`:
 | 537626 | 2010-12-07 14:57:00 | Completed | Iceland | 31 | 711.79 |
 | 529924 | 2010-10-31 14:20:00 | Completed | Iceland | 40 | 611.53 |
 
-## 5.4 View `view_customer_rfm`
-
-Pembelian pertama/terakhir dan total belanja dihitung saat dibaca, bukan disimpan, sehingga tidak pernah basi.
-
-```sql
-SELECT customer_id, customer_name, city, country, first_purchase_date, last_purchase_date, total_completed_invoices, total_lifetime_spend
-FROM view_customer_rfm
-ORDER BY total_lifetime_spend DESC
-LIMIT 8;
-```
-
-| customer_id | customer_name | city | country | first_purchase_date | last_purchase_date | total_completed_invoices | total_lifetime_spend |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| 0 | Guest Customer | Not Provided | United Kingdom | 2009-12-01 11:49:00 | 2011-12-09 10:26:00 | 2,947 | 3,480,849.32 |
-| 18102 | Jennifer Smith | Bristol | United Kingdom | 2009-12-01 09:24:00 | 2011-12-09 11:50:00 | 145 | 580,987.04 |
-| 14646 | Laura Walker | Amsterdam | Netherlands | 2009-12-02 16:52:00 | 2011-12-08 12:12:00 | 146 | 527,781.92 |
-| 14156 | Margaret Nelson | Waterford | EIRE | 2009-12-01 12:30:00 | 2011-11-30 10:54:00 | 144 | 303,069.88 |
-| 14911 | Edward Richardson | Limerick | EIRE | 2009-12-01 11:41:00 | 2011-12-08 15:54:00 | 373 | 272,959.39 |
-| 17450 | Mark Sanchez | Newcastle | United Kingdom | 2010-09-27 16:59:00 | 2011-12-01 13:29:00 | 51 | 245,788.65 |
-| 13694 | Daniel Gutierrez | Manchester | United Kingdom | 2009-12-04 15:26:00 | 2011-12-06 09:32:00 | 143 | 195,640.69 |
-| 17511 | Betty Kelly | Liverpool | United Kingdom | 2009-12-02 10:52:00 | 2011-12-07 10:12:00 | 60 | 172,132.87 |
-
-Akun Guest di view yang sama:
-
-| customer_id | customer_name | customer_type | first_purchase_date | last_purchase_date | total_completed_invoices | total_lifetime_spend |
-| --- | --- | --- | --- | --- | --- | --- |
-| 0 | Guest Customer | Guest | 2009-12-01 11:49:00 | 2011-12-09 10:26:00 | 2,947 | 3,480,849.32 |
-
 ---
 
 # 6. Pengujian dan verifikasi
@@ -765,37 +653,21 @@ Akun Guest di view yang sama:
 | Pengujian | Hasil |
 | --- | --- |
 | Audit pipeline (null, tipe, integritas referensial, domain `status`/`payment_method`) | Lolos, 1,022,975 baris |
-| `scripts/verify_data.py` | Lolos |
 | Memuat seluruh CSV ke `schema.sql` (build SQLite lokal, constraint aktif) | 0 pelanggaran foreign key |
 | `sql/queries.sql` (seluruh statement) | Berjalan tanpa error (output di bagian 4) |
-| Trigger: penjualan, retur, dan write-off masing-masing 10 unit | −10 / +10 / −10 |
-| Pipeline dijalankan dua kali pada input yang sama | CSV identik (kecuali `product.last_updated`) |
-- [ ]  Hasil `scripts/test_supabase.py` pada Supabase (tempel screenshot setelah dijalankan)
+| Trigger: penjualan, retur, dan write-off masing-masing 10 unit | −10 / 0 / 0 |
 
-# 7. Menjalankan ulang
+# 7. Asumsi dan keterbatasan
 
-```powershell
-python -m pip install pandas rich pyarrow openpyxl psycopg2-binary python-dotenv
-python imputer.py --all                   # data mentah -> data/processed + audit
-python scripts\build_retail_db.py         # data/retail.db dari sql/schema.sql
-python scripts\verify_data.py
-python scripts\export_backup.py           # backup/
-python scripts\sync_supabase.py --test    # SUPABASE_DB_URL ada di .env
-python scripts\sync_supabase.py --push
-python scripts\test_supabase.py
-```
+**Data yang bukan data asli**
 
-Jangan membuka CSV di Excel: pemisah, format tanggal, dan nol di depan ID (mis. `customer_id`) akan berubah.
+- Kontak customer, metode pembayaran, dan stok adalah data sintetis; kategori dan harga katalog adalah data turunan (rincian di bagian 2.8 dan 3.9).
+- `stock_level` dimulai dari 1000 untuk setiap produk. Angka ini asumsi, bukan stok gudang yang sebenarnya.
+- `current_unit_price` adalah median harga jual historis, bukan harga katalog resmi.
 
-# 8. Asumsi dan keterbatasan
+**Cara membaca hasil query**
 
-- Kolom sintetis (bagian 2.8) bukan data nyata; `category` hasil aturan kata kunci dan masih bisa disetel.
-- `stock_level` awal 1000 adalah snapshot, bukan rekonstruksi riwayat stok.
-- Q3 dan Q5 memakai negara pada invoice (negara transaksi), bukan negara utama customer.
-- Q4 tidak menyertakan akun Guest karena merupakan gabungan banyak pembeli.
-- Akun Guest menampung transaksi anonim dari semua negara; negara transaksi tersimpan di `invoice.country`, sedangkan label negara pada profil Guest hanyalah label.
-- Nilai uang mengikuti dataset asli (tanpa konversi mata uang).
-- Opsi CLI untuk ID guest di `imputer.py` belum berpengaruh: fungsi pembersihan selalu memetakan ID kosong ke `0`, jadi semua file hasil memakai `0` apa pun opsinya.
-- Urutan deployment penting: bila trigger stok sudah aktif saat baris invoice historis dimuat, trigger akan mengubah stok awal. Karena itu `schema.sql` dan import data dijalankan lebih dulu, baru `advanced.sql`.
-- Data sumber tidak memuat kontak customer, metode pembayaran, stok di gudang, maupun harga katalog saat ini; laporan yang memakai kolom-kolom itu harus menyebutnya sintetis atau turunan.
-- Satu baris `Loss` yang minoritas bisa berada di invoice `Completed` (lihat aturan status di bagian 2.6).
+- Query 3 dan 5 memakai negara transaksi (`invoice.country`), bukan negara profil customer.
+- Akun Guest menggabungkan transaksi anonim dari 15 negara. Karena itu Guest tidak diikutkan di Query 4.
+- Nilai uang mengikuti dataset asli, tanpa konversi mata uang.
+- Status disimpan per invoice berdasarkan mayoritas barisnya, sehingga invoice `Completed` bisa memuat sedikit baris `Loss` (lihat bagian 2.6).

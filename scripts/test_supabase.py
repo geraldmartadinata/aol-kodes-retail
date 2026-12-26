@@ -151,11 +151,10 @@ def test_phase3_queries(conn):
     # Query 3: Regional Sales Breakdown
     console.print("\n[bold cyan]3. Scenario 3: Regional Sales Breakdown (Completed Only)[/bold cyan]")
     cur.execute("""
-    SELECT 
+    SELECT
         i.country,
-        COUNT(DISTINCT i.invoice_no)                        AS total_completed_invoices,
-        ROUND(SUM(l.quantity * l.unit_price_at_sale), 2)    AS total_sales_revenue,
-        ROUND(AVG(l.quantity * l.unit_price_at_sale), 2)    AS avg_line_value
+        COUNT(DISTINCT i.invoice_no) AS total_completed_invoices,
+        ROUND(SUM(l.quantity * l.unit_price_at_sale), 2) AS total_sales_revenue
     FROM invoice i
     JOIN invoice_line l ON i.invoice_no = l.invoice_no
     WHERE i.status = 'Completed'
@@ -167,37 +166,33 @@ def test_phase3_queries(conn):
     t3.add_column("Country", style="cyan")
     t3.add_column("Completed Invoices", justify="right")
     t3.add_column("Total Revenue (source units)", justify="right", style="green")
-    t3.add_column("Avg Line Value (source units)", justify="right")
     for r in cur.fetchall():
-        t3.add_row(r[0], f"{r[1]:,}", f"{r[2]:,.2f}", f"{r[3]:,.2f}")
+        t3.add_row(r[0], f"{r[1]:,}", f"{r[2]:,.2f}")
     console.print(t3)
 
     # Query 4: VIP High Spenders
     console.print("\n[bold cyan]4. Scenario 4: VIP High-Spenders (Spend > Database Average Registered)[/bold cyan]")
     cur.execute("""
-    SELECT 
+    WITH customer_spending AS (
+        SELECT i.customer_id, SUM(l.quantity * l.unit_price_at_sale) AS customer_spend
+        FROM invoice i
+        JOIN invoice_line l ON i.invoice_no = l.invoice_no
+        JOIN customer c ON c.customer_id = i.customer_id
+        WHERE i.status = 'Completed' AND c.customer_type = 'Registered'
+        GROUP BY i.customer_id
+    )
+    SELECT
         c.customer_id,
+        c.customer_name,
+        c.email,
+        c.phone_number,
+        c.city,
         c.customer_type,
         c.country,
-        ROUND(SUM(l.quantity * l.unit_price_at_sale), 2) AS customer_total_spend
-    FROM customer c
-    JOIN invoice i ON c.customer_id = i.customer_id
-    JOIN invoice_line l ON i.invoice_no = l.invoice_no
-    WHERE i.status = 'Completed'
-      AND c.customer_type = 'Registered'
-    GROUP BY c.customer_id, c.customer_type, c.country
-    HAVING SUM(l.quantity * l.unit_price_at_sale) > (
-        SELECT AVG(customer_spend)
-        FROM (
-            SELECT SUM(sub_l.quantity * sub_l.unit_price_at_sale) AS customer_spend
-            FROM invoice sub_i
-            JOIN invoice_line sub_l ON sub_i.invoice_no = sub_l.invoice_no
-            JOIN customer sub_c ON sub_i.customer_id = sub_c.customer_id
-            WHERE sub_i.status = 'Completed'
-              AND sub_c.customer_type = 'Registered'
-            GROUP BY sub_i.customer_id
-        ) AS all_customers_summary
-    )
+        ROUND(s.customer_spend, 2) AS customer_total_spend
+    FROM customer_spending s
+    JOIN customer c ON c.customer_id = s.customer_id
+    WHERE s.customer_spend > (SELECT AVG(customer_spend) FROM customer_spending)
     ORDER BY customer_total_spend DESC
     LIMIT 5;
     """)
@@ -206,13 +201,13 @@ def test_phase3_queries(conn):
     t4.add_column("Country", style="white")
     t4.add_column("Total Lifetime Spend (source units)", justify="right", style="green")
     for r in cur.fetchall():
-        t4.add_row(str(r[0]), r[2], f"{r[3]:,.2f}")
+        t4.add_row(str(r[0]), r[6], f"{r[7]:,.2f}")
     console.print(t4)
 
     # Query 5: Product Cross-Selling (Never purchased by German customers, >= 2 other countries)
     console.print("\n[bold cyan]5. Scenario 5: Cross-Border Product Performance (Non-Germany, >=2 Countries)[/bold cyan]")
     cur.execute("""
-    SELECT 
+    SELECT
         p.stock_code,
         p.description,
         p.current_unit_price,
@@ -221,14 +216,9 @@ def test_phase3_queries(conn):
     JOIN invoice_line l ON p.stock_code = l.stock_code
     JOIN invoice i ON l.invoice_no = i.invoice_no
     WHERE i.status = 'Completed'
-      AND p.stock_code NOT IN (
-          SELECT DISTINCT sub_l.stock_code
-          FROM invoice sub_i
-          JOIN invoice_line sub_l ON sub_i.invoice_no = sub_l.invoice_no
-          WHERE sub_i.country = 'Germany' AND sub_i.status = 'Completed'
-      )
-    GROUP BY p.stock_code, p.description, p.current_unit_price
+    GROUP BY p.stock_code
     HAVING COUNT(DISTINCT i.country) >= 2
+       AND COUNT(*) FILTER (WHERE i.country = 'Germany') = 0
     ORDER BY purchasing_countries_count DESC, p.stock_code ASC
     LIMIT 5;
     """)
@@ -245,7 +235,7 @@ def test_phase4_trigger(conn):
     console.print("\n[bold yellow]Testing Phase 4: Automated Inventory Synchronization Trigger...[/bold yellow]")
     cur = conn.cursor()
 
-    # The trigger direction depends on the parent invoice status (Cancelled = return -> stock increases)
+    # Only lines on Completed invoices reduce stock; Cancelled and Loss lines leave it unchanged
     cur.execute("SELECT status FROM invoice WHERE invoice_no = '536365';")
     inv_status = cur.fetchone()[0]
 
@@ -267,10 +257,10 @@ def test_phase4_trigger(conn):
     stock_after, updated_after = cur.fetchone()
     console.print(f" • Stock After Sale Insertion ({test_qty} units): [bold green]{stock_after}[/bold green] units (Updated: {updated_after})")
 
-    expected_after = stock_before + test_qty if inv_status == 'Cancelled' else stock_before - test_qty
+    expected_change = -test_qty if inv_status == 'Completed' else 0
+    expected_after = stock_before + expected_change
     trigger_works = (stock_after == expected_after)
-    direction = "increased" if inv_status == 'Cancelled' else "decreased"
-    console.print(f" • Trigger Evaluation (invoice status: {inv_status}): {f'[bold green]PASSED (Stock {direction} by exactly {test_qty} units)[/bold green]' if trigger_works else '[bold red]FAILED[/bold red]'}")
+    console.print(f" • Trigger Evaluation (invoice status: {inv_status}): {f'[bold green]PASSED (Stock changed by {expected_change} units)[/bold green]' if trigger_works else '[bold red]FAILED[/bold red]'}")
 
     # Roll back both the temporary detail row and the trigger's stock update.
     cur.execute("ROLLBACK TO SAVEPOINT inventory_trigger_test;")
